@@ -5,7 +5,7 @@
   "pages": [
     {
       "path": "pages/login/index",
-      "style": { "navigationBarTitleText": "登录" }
+      "style": { "navigationBarTitleText": "登录 / 注册" }
     },
     {
       "path": "pages/member/home/index",

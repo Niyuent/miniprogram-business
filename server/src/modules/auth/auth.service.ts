@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { Prisma } from '@prisma/client';
 import { compareSync, hashSync } from 'bcryptjs';
 import { BizException, ReasonCode } from '../../common/exceptions/biz.exception';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -62,7 +63,7 @@ export class AuthService {
    * inviterCode：会员分享带来的邀请码（U{userId}），仅在**新用户创建时**记录（首触归因，不覆盖）。
    */
   async userLogin(code: string, ip?: string, inviterCode?: string) {
-    const session = await this.wx.code2session(code, ip);
+    const session = await this.wx.code2session(code);
 
     // 邀请人前置校验：码不存在 / 邀请人不存在都按无邀请处理。
     // 邀请码是可选归因信息，不能因为它让登录失败；新用户 id 自增，不可能自邀请。
@@ -127,13 +128,89 @@ export class AuthService {
   }
 
   /**
-   * 手机号登录（会员与商家共用入口，短信验证码上线前的过渡方案）。
+   * 会员自助注册：手机号 + 昵称，注册成功即签发会员令牌。
+   *
+   * 与登录严格分离：绝不在登录时隐式建号。已注册手机号返回 409，
+   * 前端应引导直接登录。点账户按幂等创建，避免「注册成功但看不了积分」。
+   */
+  async register(phone: string, nickname?: string, inviterCode?: string) {
+    const normalized = String(phone || '').trim();
+
+    const exists = await this.prisma.user.findUnique({
+      where: { phone: normalized },
+      select: { id: true },
+    });
+    if (exists) {
+      throw BizException.conflict(ReasonCode.PHONE_REGISTERED, '该手机号已注册，请直接登录');
+    }
+
+    // 邀请码只在新用户注册时记录，码无效时按无邀请处理，不能让注册失败。
+    let inviterId: number | null = null;
+    const parsedInviter = parseUserInviteCode(inviterCode);
+    if (parsedInviter) {
+      const inviter = await this.prisma.user.findUnique({
+        where: { id: parsedInviter },
+        select: { id: true },
+      });
+      inviterId = inviter ? parsedInviter : null;
+    }
+
+    const displayName = String(nickname || '').trim() || `用户${normalized.slice(-4)}`;
+    let user;
+    try {
+      user = await this.prisma.user.create({
+        data: {
+          phone: normalized,
+          nickname: displayName,
+          registeredAt: new Date(),
+          inviterId,
+        },
+      });
+    } catch (error) {
+      // 并发注册兜底：上面的查+建不是原子的，唯一键冲突时给出明确文案。
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw BizException.conflict(ReasonCode.PHONE_REGISTERED, '该手机号已注册，请直接登录');
+      }
+      throw error;
+    }
+
+    await this.prisma.pointAccount.upsert({
+      where: { userId_allianceId: { userId: user.id, allianceId: 1 } },
+      create: { userId: user.id, allianceId: 1 },
+      update: {},
+    });
+
+    const payload: UserJwtPayload = {
+      kind: 'USER',
+      sub: user.id,
+      userId: user.id,
+      openid: user.openid ?? '',
+      unionid: user.unionid ?? null,
+    };
+    this.logger.log(`会员注册成功 userId=${user.id} phone=${normalized}`);
+
+    return {
+      accessToken: this.jwt.sign(payload),
+      expiresIn: process.env.JWT_EXPIRES_IN ?? '2h',
+      role: 'member' as const,
+      user: {
+        id: user.id,
+        nickname: user.nickname,
+        phone: user.phone,
+        openid: user.openid,
+        unionid: user.unionid,
+      },
+    };
+  }
+
+  /**
+   * 手机号登录（会员与商家共用入口）。
    *
    * 判定顺序：
    *  1. 手机号命中后台账号（ACTIVE、已挂商家且商家 APPROVED）→ 签发后台令牌，直接进商家端；
-   *  2. 否则按会员处理：users 有记录就复用，没有就按手机号创建（昵称取后 4 位）。
+   *  2. 否则必须是已注册的会员，未注册返回 404 并引导先注册。
    *
-   * 安全提示：当前没有验证码，知道手机号即可登录他人账号。
+   * 安全提示：短信验证码接入前，知道手机号即可登录。
    * TODO(短信验证码)：接入后在签发令牌前强制校验 code，并删除本注释。
    */
   async phoneLogin(phone: string, ip?: string) {
@@ -154,15 +231,9 @@ export class AuthService {
       return session;
     }
 
-    let user = await this.prisma.user.findUnique({ where: { phone: normalized } });
+    const user = await this.prisma.user.findUnique({ where: { phone: normalized } });
     if (!user) {
-      user = await this.prisma.user.create({
-        data: {
-          phone: normalized,
-          nickname: `用户${normalized.slice(-4)}`,
-          registeredAt: new Date(),
-        },
-      });
+      throw BizException.notFound(ReasonCode.RESOURCE_NOT_FOUND, '该手机号尚未注册，请先注册');
     }
     if (user.status !== 'ACTIVE') {
       throw BizException.forbidden(ReasonCode.ACCOUNT_DISABLED, '用户已被禁用');

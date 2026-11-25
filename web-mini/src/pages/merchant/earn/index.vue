@@ -27,8 +27,6 @@ const memberLoading = ref(false);
 const submitting = ref(false);
 const member = ref<{ userId: number; name: string; phone: string } | null>(null);
 const amount = ref('');
-const mockOpen = ref(false);
-const mockCode = ref('SM_MEMBER:');
 const alliances = ref<MerchantAllianceItem[]>([]);
 const selectedAlliance = ref<MerchantAllianceItem | null>(null);
 
@@ -58,14 +56,6 @@ function sampleHint(item: MerchantAllianceItem) {
     return `包含${head}等 ${item.peerMerchantCount + 1} 家`;
   }
   return `包含${head}${names.length < item.peerMerchantCount + 1 ? '、本店' : ''}`;
-}
-
-function isWeb() {
-  try {
-    return uni.getSystemInfoSync().uniPlatform === 'web';
-  } catch {
-    return false;
-  }
 }
 
 async function prepare() {
@@ -120,11 +110,6 @@ function handleScanResult(raw: string) {
 }
 
 function scan() {
-  if (isWeb()) {
-    mockCode.value = 'SM_MEMBER:';
-    mockOpen.value = true;
-    return;
-  }
   uni.scanCode({
     onlyFromCamera: false,
     success(res) {
@@ -134,11 +119,6 @@ function scan() {
       uni.showToast({ title: '扫码取消或失败', icon: 'none' });
     },
   });
-}
-
-function confirmMock() {
-  mockOpen.value = false;
-  handleScanResult(mockCode.value);
 }
 
 function closeSheet() {
@@ -346,15 +326,6 @@ onShow(() => {
           <text class="alliance__desc">{{ sampleHint(item) }}</text>
         </view>
         <view v-if="errorText" class="fail">{{ errorText }}</view>
-      </view>
-    </slide-sheet>
-
-    <slide-sheet :visible="mockOpen" @close="mockOpen = false">
-      <view class="sheet">
-        <text class="sheet__title">模拟扫码（H5）</text>
-        <text class="label">粘贴会员码内容</text>
-        <input v-model="mockCode" class="field" placeholder="SM_TICKET:… 或 SM_MEMBER:用户ID" />
-        <button class="go" hover-class="press" @tap="confirmMock">确认</button>
       </view>
     </slide-sheet>
   </view>

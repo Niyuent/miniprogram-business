@@ -2,13 +2,6 @@
   <div class="h5">
     <van-nav-bar title="积分兑换" />
 
-    <van-notice-bar
-      left-icon="info-o"
-      color="#166534"
-      background="#f0fdf4"
-      text="测试环境专用：当前登录来自模拟 code，不是微信开放平台。userId 取自 C 端令牌。"
-    />
-
     <div class="h5__user">
       <span class="h5__user-label">当前用户</span>
       <span style="font-weight: 600; color: #1e293b">

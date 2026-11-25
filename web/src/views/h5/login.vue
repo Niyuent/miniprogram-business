@@ -2,20 +2,33 @@
   <div class="h5-login">
     <van-nav-bar title="登录" />
 
-    <van-notice-bar
-      left-icon="info-o"
-      color="#92400e"
-      background="#fffbeb"
-      text="测试环境专用：此处填写 code 模拟微信 wx.login。生产环境由微信静默登录，不出现这个输入框。"
-    />
-
     <div class="h5-login__form">
-      <van-field v-model="code" label="测试 code" placeholder="dev-code-1001" clearable />
-      <div class="h5-login__hint">
-        测试环境专用。未配置 WX_APPID/WX_SECRET 时，后端把 code 确定性地映射为 openid（dev_openid_&lt;code&gt;）。
-        同一个 code 每次都登录同一个用户。
+      <van-field
+        v-model="phone"
+        label="手机号"
+        type="tel"
+        placeholder="请输入 11 位手机号"
+        maxlength="11"
+        clearable
+      />
+      <van-field
+        v-if="mode === 'register'"
+        v-model="nickname"
+        label="昵称"
+        placeholder="选填"
+        clearable
+      />
+      <van-button block type="primary" :loading="loading" @click="onSubmit">
+        {{ mode === 'register' ? '注册并登录' : '登录' }}
+      </van-button>
+      <div class="h5-login__switch">
+        <template v-if="mode === 'login'">
+          没有账号？<a @click="mode = 'register'">注册</a>
+        </template>
+        <template v-else>
+          已有账号？<a @click="mode = 'login'">登录</a>
+        </template>
       </div>
-      <van-button block type="primary" :loading="loading" @click="onLogin">微信登录</van-button>
     </div>
   </div>
 </template>
@@ -24,29 +37,84 @@
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { showFailToast, showSuccessToast } from 'vant';
-import { h5Api } from '@/api/h5';
-import { h5Auth } from '@/utils/h5Request';
+import { h5Auth, h5http } from '@/utils/h5Request';
+import type { H5User } from '@/api/h5';
 
 const router = useRouter();
-const code = ref('dev-code-1001');
+const mode = ref<'login' | 'register'>('login');
+const phone = ref('');
+const nickname = ref('');
 const loading = ref(false);
 
-async function onLogin() {
-  if (!code.value.trim()) {
-    showFailToast('请输入 code');
-    return;
+interface PhoneAuthResult {
+  accessToken: string;
+  role: 'member' | 'merchant';
+  user: H5User;
+}
+
+const PHONE_RE = /^1[3-9]\d{9}$/;
+
+function checkPhone() {
+  if (!PHONE_RE.test(phone.value.trim())) {
+    showFailToast('请输入正确的 11 位手机号');
+    return false;
   }
+  return true;
+}
+
+/** H5 只接受 C 端（member）令牌：商家令牌不落盘、不跳转 */
+function persist(res: PhoneAuthResult) {
+  if (res.role !== 'member') {
+    showFailToast('该手机号是商家账号，请在小程序商家端登录');
+    return false;
+  }
+  h5Auth.set(res.accessToken, res.user);
+  return true;
+}
+
+async function onLogin() {
+  if (!checkPhone()) return;
   loading.value = true;
   try {
-    const res = await h5Api.login(code.value.trim());
-    h5Auth.set(res.accessToken, res.user);
-    showSuccessToast(`登录成功：${res.user.nickname ?? res.user.phone}`);
+    const res = await h5http<PhoneAuthResult>({
+      url: '/auth/phone-login',
+      method: 'POST',
+      data: { phone: phone.value.trim() },
+    });
+    if (!persist(res)) return;
+    showSuccessToast('登录成功');
     router.replace('/h5/exchange');
   } catch (e) {
     showFailToast((e as Error).message || '登录失败');
   } finally {
     loading.value = false;
   }
+}
+
+async function onRegister() {
+  if (!checkPhone()) return;
+  loading.value = true;
+  try {
+    const res = await h5http<PhoneAuthResult>({
+      url: '/auth/register',
+      method: 'POST',
+      data: {
+        phone: phone.value.trim(),
+        ...(nickname.value.trim() ? { nickname: nickname.value.trim() } : {}),
+      },
+    });
+    if (!persist(res)) return;
+    showSuccessToast('注册成功');
+    router.replace('/h5/exchange');
+  } catch (e) {
+    showFailToast((e as Error).message || '注册失败');
+  } finally {
+    loading.value = false;
+  }
+}
+
+function onSubmit() {
+  return mode.value === 'login' ? onLogin() : onRegister();
 }
 </script>
 
@@ -58,10 +126,13 @@ async function onLogin() {
 .h5-login__form {
   padding: 16px;
 }
-.h5-login__hint {
-  margin: 10px 0 16px;
-  font-size: 12px;
-  color: #94a3b8;
-  line-height: 1.7;
+.h5-login__switch {
+  margin-top: 16px;
+  text-align: center;
+  font-size: 13px;
+  color: #64748b;
+}
+.h5-login__switch a {
+  color: #1989fa;
 }
 </style>

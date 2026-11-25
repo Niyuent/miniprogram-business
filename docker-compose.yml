@@ -64,9 +64,9 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
       SSE_HEARTBEAT_MS: ${SSE_HEARTBEAT_MS:-30000}
       SSE_TICKET_TTL_MS: ${SSE_TICKET_TTL_MS:-60000}
-      # 微信登录（S5.1 / P0 安全加固）：WX_MODE 未配置默认 real（生产安全默认）。
-      # 本地开发用 mock（仅非生产 + 内网 IP 生效）；生产必须 real 且提供 APPID/SECRET，否则拒绝启动。
-      WX_MODE: ${WX_MODE:-real}
+      # 初始管理员口令（prisma:seed 使用）；留空则 seed 随机生成并只打印一次
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      # 微信登录：需提供 APPID/SECRET，未配置时 /auth/user-login 报错，手机号登录/注册不受影响
       WX_APPID: ${WX_APPID:-}
       WX_SECRET: ${WX_SECRET:-}
       # AI：Laya 在同一 compose 网络里，服务名 laya。DeepSeek 与小Z经营助手同一套变量，没配密钥则日报文案走模板。

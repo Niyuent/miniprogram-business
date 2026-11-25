@@ -3,7 +3,7 @@ import { IsOptional, IsString, Length } from 'class-validator';
 
 /** C 端登录：微信 wx.login 拿到的 code */
 export class UserLoginDto {
-  @ApiProperty({ description: '微信 wx.login 返回的 code', example: 'dev-code-1001' })
+  @ApiProperty({ description: '微信 wx.login 返回的真实 code（需配置 WX_APPID/WX_SECRET）', example: '081abcdefghijklmnopqrstuvwxyz' })
   @IsString()
   @Length(1, 128)
   code!: string;

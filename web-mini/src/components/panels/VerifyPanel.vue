@@ -38,8 +38,6 @@ const merchantId = ref<number | null>(null);
 const storeName = ref('');
 const bossName = ref('');
 const errorText = ref('');
-const mockOpen = ref(false);
-const mockCode = ref('');
 const drawer = ref(false);
 const coupon = ref<CouponPreview | null>(null);
 const code = ref('');
@@ -133,14 +131,6 @@ function openSettings() {
 function scan() {
   errorText.value = '';
   success.value = false;
-  try {
-    if (uni.getSystemInfoSync().uniPlatform === 'web') {
-      mockOpen.value = true;
-      return;
-    }
-  } catch {
-    /* continue */
-  }
   uni.scanCode({
     onlyFromCamera: false,
     success(res) {
@@ -153,19 +143,9 @@ function scan() {
         return;
       }
       if (/cancel/i.test(msg)) return;
-      mockOpen.value = true;
+      errorText.value = '扫码失败，请重试';
     },
   });
-}
-
-function submitMock() {
-  const value = mockCode.value.trim();
-  if (!value) {
-    errorText.value = '请输入会员码或券码';
-    return;
-  }
-  mockOpen.value = false;
-  handleRaw(value);
 }
 
 async function handleRaw(value: string) {
@@ -606,7 +586,6 @@ watch(
         </view>
 
         <view class="scan-acts">
-          <view class="scan-act" hover-class="press" @tap="mockOpen = true">手输码</view>
           <view class="scan-act" hover-class="press" @tap="recentOpen = true">
             最近核销{{ recent.length ? ` ${recent.length}` : '' }}
           </view>
@@ -646,12 +625,6 @@ watch(
         </view>
       </template>
     </view>
-
-    <slide-sheet :visible="mockOpen" @close="mockOpen = false">
-      <view class="sheet__title">输入会员码或券码</view>
-      <input v-model="mockCode" class="field" placeholder="SM_MEMBER:1001 或券码" />
-      <button class="sheet-go" hover-class="press" :loading="scanning" @tap="submitMock">确认</button>
-    </slide-sheet>
 
     <slide-sheet :visible="recentOpen" @close="recentOpen = false">
       <view class="sheet__title">最近核销</view>

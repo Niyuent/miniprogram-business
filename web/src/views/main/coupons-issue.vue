@@ -47,7 +47,6 @@
         </el-form-item>
         <el-form-item v-if="targetType === 'userId'" label="用户 id">
           <el-input-number v-model="form.userId" :min="1" :step="1" />
-          <span class="page__hint">演示数据：1001 张三 / 1002 李四</span>
         </el-form-item>
         <el-form-item v-else label="手机号">
           <el-input v-model="form.phone" placeholder="13800000001" style="width: 220px" />

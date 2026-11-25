@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useSessionStore } from '@/stores/session';
-import { phoneLoginAndRoute, switchRole, MERCHANT_TEST_ACCOUNTS } from '@/services/auth';
+import { switchRole } from '@/services/auth';
 import { fetchMe, fetchPointAccount, type AlliancePointAccount } from '@/services/member';
 import { friendlyMessage } from '@/utils/errors';
 import { useDeskStore } from '@/stores/desk';
@@ -107,17 +107,6 @@ function goHome() {
 
 function logout() {
   logoutToLogin();
-}
-
-async function enterMerchant(phone: string) {
-  if (switching.value) return;
-  switching.value = phone;
-  try {
-    await phoneLoginAndRoute(phone);
-  } catch (error) {
-    switching.value = '';
-    uni.showToast({ title: friendlyMessage(error, '商家账号没有登录成功'), icon: 'none' });
-  }
 }
 
 /** 手机号同时挂了商家账号时，一键切到商家端（后端按手机号换发令牌） */
@@ -260,27 +249,6 @@ watch(
             <text class="pm-row__x">{{ switching === 'switch' ? '切换中' : '›' }}</text>
           </view>
         </view>
-
-        <block v-if="MERCHANT_TEST_ACCOUNTS.length">
-          <view class="pm-section">
-            <text class="pm-section__t">开发：直接进入商家</text>
-          </view>
-          <view class="pm-card pm-card--flush">
-            <view
-              v-for="item in MERCHANT_TEST_ACCOUNTS"
-              :key="item.phone"
-              class="pm-row"
-              hover-class="press"
-              @tap="enterMerchant(item.phone)"
-            >
-              <view class="pm-row__main">
-                <view class="pm-row__t">{{ item.label }}</view>
-                <view class="pm-row__d">{{ item.hint }} · {{ item.phone }}</view>
-              </view>
-              <text class="pm-row__x">{{ switching === item.phone ? '进入中' : '进入 ›' }}</text>
-            </view>
-          </view>
-        </block>
 
         <view class="pm-btn pm-btn--ghost logout" hover-class="press" @tap="logout">退出登录</view>
         <view class="foot-hint">小Z 随身版 · 商盟会员服务</view>

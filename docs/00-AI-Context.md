@@ -60,10 +60,9 @@ docs/                 00-AI-Context(本文件) · 01~06 · archive/test-scripts/
 
 ## 6. 当前进度 & 下一步
 
-- **当前**：**S0–S7 与 AI 辅助已完成**。S8 微信支付因商户资质审核暂缓。当前阶段是 S9 上线准备（Mock 标记、演示种子、秒杀压测、文档对齐）。
-- **回归入口**：`npm run regression`（seed 一次 → 顺序跑全部阶段脚本，失败即停）。
-- **S6-A 已完成（技术债 + 联调）**：① 测试脚本交叉脏数据三层治理（回归前置/收尾各 seed 一次 + tmp-s31 自清理 + `npm run db:reset`）；② 补 `tmp-s43-cases.mjs`（S4.3 报表 26/0，是最后一块空白）；③ E2E 主链路 12 张截图跑通（券码→用户→门店→抵扣→对账单金额全对得上）。全量回归 **339/0**。
-- **回归脚本总数**：15 个（S1/S2/S3.1–S3.4/S4.1/S4.2/S4.3/S5.1–S5.3/S5.4-A/B1/B2）。
+- **当前**：S0–S7、多联盟、清分结算与 AI 辅助已完成。S8 微信支付因商户资质审核暂缓。
+- **账号入口**：会员与商家统一手机号登录，登录页可直接注册会员或提交商家入驻；审核通过后手机号绑定商家管理员账号。
+- **初始化**：`npm run prisma:seed` 只创建平台主体、角色权限与一个平台管理员，口令由 `BOOTSTRAP_ADMIN_PASSWORD` 指定或随机生成，不写入任何演示业务数据。
 - **S7 SSE 已落地（2026-10-18）**：`notification:new` 实时推送，铃铛**移除 60s 轮询**改为长连接（指数退避重连）；`SseTarget` 新增 `storeId` 维度（门店级只推该店店员 + 商家管理员）；修了 S1 的 `GET /sse/notifications` 缺 `@Public()` 导致 401 的缺陷。回归 **355/0**（16 个脚本）。
 - **下一步**：S8 微信支付（资质未齐前不启动）。材料清单见 `docs/09-S8支付资质材料清单.md`。S9 打磨见 `docs/08-快速启动指南.md`。
 - **S5.4-B2 前端已收官**（第 3 步通知中心页 ✅ / 第 5 步发布弹窗 ✅ / 第 6 步铃铛 ✅）；S5.4 剩余：SSE（S7）。
@@ -72,7 +71,7 @@ docs/                 00-AI-Context(本文件) · 01~06 · archive/test-scripts/
 - **S5.5-1 要点**：收件箱抽为共用组件 `components/NotificationInbox.vue`（主端/附属共用，`defineExpose({reload})` 供铃铛触发刷新；组件自身已读操作不 bump `readStateVersion`，避免父页重复请求）；附属订单复用 `GET /orders` + `PATCH /orders/:id/abnormal`，手机号前端脱敏（`maskPhone()`），优惠额用「原价−实付」推算（列表接口无 discountAmount）；前端从不传 merchant_id/store_id。
 - **S5.4-B2 第 6 步要点**：`NotificationBell.vue` 徽标（>99 显示 99+）+ Popover（最近 5 条未读 / 全部已读 / 查看全部 / 空态）；未读数只读 `stores/notification.ts`；60s 轮询 + visibility 守卫 + onUnmounted 清理 + 失败静默；`TODO(sse)` 已标注。跨组件同步用 store 的 `readStateVersion`（铃铛已读 → 通知中心页重拉）；`/dashboard` 待办未读数也改读 store。
 - **S5.4-B2 第 5 步要点**：`NotificationSendDialog.vue` 四选一目标 + 联动多选（门店按商家分组）+ 每次打开重拉 targets；提交成功 → toast + 关窗 + 刷当前 Tab + 同步未读数；脏表单关闭需确认。**后端 `targetType` 是单数 `MERCHANT/STORE`**（不是 MERCHANTS/STORES）。
-- **回归入口**：`npm run regression`（seed 一次 → 顺序跑全部阶段脚本，失败即停；含 S5.1/S5.2/S5.3/S5.4-A/S5.4-B1/S5.4-B2，共 313 条）。
+- **验证方式**：本地启动后按 `docs/08-快速启动指南.md` 验证注册、入驻审核与商家端登录闭环。
 - **下一步**：S8 微信支付（资质未齐前不启动）。不在 S9 里实现支付。
 
 ## 7. 关键约定（必须遵守）
@@ -102,9 +101,9 @@ npm run build -w server
 node docs/archive/test-scripts/tmp-s32-cases.mjs   # …… 依次
 ```
 
-- **演示账号**（密码均 `Test@123456`）：`admin`(主体) / `sub01`(已授权附属) / `sub02`(未授权附属) / `clerk01`(店员) / `platform`(平台)。
-- **稳定主键**：merchant 1/2/3/4；store 101/102/201；admin 1/2/3/4/5；user 1001/1002；模板 1001/1002/1003/2001/1004。
-- **验收脚本**：`docs/archive/test-scripts/tmp-s3x/s4x-cases.mjs`；证据 `docs/screenshots/*`。
+- **初始账号**：`admin`（平台管理员），口令见 seed 输出或环境变量 `BOOTSTRAP_ADMIN_PASSWORD`。
+- **业务数据**：由注册、入驻审核与日常经营产生，代码不预置任何演示商家、会员、券或订单。
+- **上线前**：短信验证码尚未接入，公网开放前必须补；微信登录需配置 `WX_APPID` / `WX_SECRET`。
 
 ## 9. C 端鉴权现状（S5.1 已实现）
 
@@ -115,7 +114,7 @@ node docs/archive/test-scripts/tmp-s32-cases.mjs   # …… 依次
 - **双向隔离**：后台接口（全局 `JwtAuthGuard`）拒绝 `kind:'USER'` 令牌；C 端接口 `/h5/**`（`UserJwtAuthGuard`）拒绝后台令牌。
 - C 端接口（`/api/v1/h5/**`）一律以**令牌 userId** 为准；`POST /h5/exchange` 若带 `userId` 且与令牌不符 → 403。
 - 前端：`utils/h5Request.ts`（`userToken`）+ `api/h5.ts` + `views/h5/login.vue`；`/h5/**` 路由守卫改用 `userToken`（与后台登录态解耦）。
-- 开发/模拟：由 `WX_MODE` 显式控制（默认 `real`）；`mock` 仅非生产 + 回环/内网 IP 生效，生产缺 APPID/SECRET 拒绝启动；`/auth/user-login` 同 IP 20 次/分钟限流。
+- 微信登录只走真实 code2session，需配置 `WX_APPID` / `WX_SECRET`；未配置时 `/auth/user-login` 明确报错，同 IP 20 次/分钟限流。H5 与小程序以手机号登录/注册为主。
 - storage key：后台 `admin_token`、C 端 `user_token`（显式分离）。
 - `users.openid/unionid` 已存在（`0_init`），unionid 为 S8「支付即积分」铺路。
 
@@ -139,7 +138,6 @@ S5 范围（4 批，每批停下验收）：
 ## 11. 已知遗留 / 待办
 
 - S4 收口已修：`originBatchId` 唯一键冲突、`ensureAccount` 并发竞态 + P2002 精确化、`toCsv` 全字段加引号、S3.3 边界用例稳健性、S3.4/S3.1 回归脚本。
-- 待补：S4.3 报表回归脚本（S5.1/S5.2 已并入 `npm run regression`；S1/S2 已补）。
 - 前端 S4.3.2.1 / S4.3.3 的浏览器视觉截图 + Network 截图（人工验收补）。
 - 迁移注意：本项目迁移文件与 DB 曾出现 drift，改 schema 优先写迁移而非 `migrate dev`。
 
@@ -155,6 +153,6 @@ S5 范围（4 批，每批停下验收）：
    - refresh：**无**。过期后 `h5Request` 拦截 401 → 清 `user_token` → 跳 `/h5/login`，用户重新 `wx.login`（微信**静默重新登录**，成本极低）。
    - 与 admin token 的区别：payload 不同（C 端 `kind:'USER' + userId`；后台 `sub`=adminUser.id 无 `kind`）、可访问范围不同（C 端仅 `/h5/**`；后台为 `/api/v1/**` 其余）、存储 key 不同（`user_token` vs `admin_token`）、签发端点不同（`/auth/user-login` vs `/auth/login`）。
 
-3. **`npm run regression` 入口**
-   - **已加入** S5.1 / S5.2 脚本（`scripts/regression.mjs`：seed 一次 → 顺序跑 S1/S2/S3.1–S3.4/S4.1/S4.2/S5.1/S5.2，任一失败即停）。
-   - 最近一次全量回归 = **204/0**（23+12+32+39+15+20+16+18+14+15）。S5.3 完成后脚本并入，回归总数将增至 204 + S5.3 用例数。
+3. **账号入口**
+   - 会员：`POST /auth/register` 注册、`POST /auth/phone-login` 登录；未注册手机号不能直接登录。
+   - 商家：`POST /merchants/applications` 提交入驻 → 后台审核 → 自动生成管理员账号并绑定联系手机号 → 同一个手机号登录进商家端。

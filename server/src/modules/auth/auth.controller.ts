@@ -7,6 +7,7 @@ import { CurrentUser } from './current-user.decorator';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { PhoneLoginDto } from './dto/phone-login.dto';
+import { RegisterDto } from './dto/register.dto';
 import { UpdatePasswordDto } from './dto/update-password.dto';
 import { UserLoginDto } from './dto/user-login.dto';
 import { JwtPayload } from './jwt-payload';
@@ -44,11 +45,22 @@ export class AuthController {
     return this.auth.userLogin(dto.code, ip, dto.inviterCode);
   }
 
+  @Post('register')
+  @Public()
+  @ApiOperation({
+    summary: '会员自助注册：手机号 + 昵称，注册成功即签发会员令牌',
+    description: '已注册手机号返回 409 PHONE_REGISTERED；登录不会再隐式创建账号。',
+  })
+  register(@Body() dto: RegisterDto, @Ip() ip: string) {
+    this.rateLimit.check(`register:${ip ?? 'unknown'}`, 10, 60 * 1000);
+    return this.auth.register(dto.phone, dto.nickname, dto.inviterCode);
+  }
+
   @Post('phone-login')
   @Public()
   @ApiOperation({
-    summary: '手机号登录（会员与商家共用）：命中商家账号进商家端，否则按会员处理',
-    description: '短信验证码上线前的过渡方案；当前无验证码，请勿在公网环境开放。',
+    summary: '手机号登录（会员与商家共用）：命中商家账号进商家端，否则进入已注册会员',
+    description: '短信验证码上线前的方案；未注册手机号返回 404，请先调用 /auth/register。',
   })
   phoneLogin(@Body() dto: PhoneLoginDto, @Ip() ip: string) {
     this.rateLimit.check(`phone-login:${ip ?? 'unknown'}`, 20, 60 * 1000);

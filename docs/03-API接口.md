@@ -12,7 +12,10 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/auth/login` | 账号密码登录，返回 token + 角色 + 权限码 + 商家上下文 **[M]** |
-| POST | `/auth/user-login` | C 端微信登录（公开）；可选 `inviterCode=U{userId}`，仅新用户首触记录邀请归因 |
+| POST | `/auth/user-login` | C 端微信登录（公开，需配置 WX_APPID/WX_SECRET）；可选 `inviterCode=U{userId}`，仅新用户首触记录邀请归因 |
+| POST | `/auth/register` | 会员自助注册（公开）：`{phone, nickname?, inviterCode?}`，已注册返回 409 |
+| POST | `/auth/phone-login` | 手机号登录（公开）：命中商家账号进商家端，否则进入已注册会员；未注册返回 404 |
+| POST | `/merchants/applications` | 商家入驻申请（公开）：`{name, contactName, contactPhone, licenseNo, city, ...}`，通过后自动创建商家管理员账号并绑定手机号 |
 | POST | `/auth/logout` | |
 | GET | `/auth/profile` | 当前账号信息 **[M]** |
 | PUT | `/auth/password` | 修改密码 |

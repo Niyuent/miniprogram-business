@@ -2,7 +2,11 @@ import { h5http } from '@/utils/h5Request';
 import type { PageResult } from '@/types/api';
 import type { ExchangeRecord, ExchangeResult, PointAccountDetail, PointTransaction, PointTxnType } from '@/types/business';
 
-/** C 端（H5 / 小程序）接口（真实后端 /api/v1/h5/*，仅 C 端 JWT 可访问） */
+/**
+ * C 端（H5 / 小程序）数据接口（真实后端 /api/v1/h5/*，仅 C 端 JWT 可访问）。
+ * 登录/注册为公开接口（/auth/phone-login、/auth/register），
+ * 在 views/h5/login.vue 中直接用 h5http 调用，不在此封装。
+ */
 export interface H5User {
   id: number;
   nickname: string | null;
@@ -26,14 +30,6 @@ export interface H5Template {
 }
 
 export const h5Api = {
-  /** 微信登录：code → C 端 token */
-  login(code: string) {
-    return h5http<{ accessToken: string; expiresIn: string; user: H5User }>({
-      url: '/auth/user-login',
-      method: 'POST',
-      data: { code },
-    });
-  },
   me() {
     return h5http<H5User>({ url: '/h5/me', method: 'GET' });
   },

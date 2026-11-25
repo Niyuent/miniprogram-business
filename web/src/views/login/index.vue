@@ -29,15 +29,6 @@
           登 录
         </el-button>
       </el-form>
-
-      <el-divider>演示账号（点击填充，口令见后台发放）</el-divider>
-      <div class="login__accounts">
-        <el-button size="small" @click="fill('admin')">主体商家 · admin</el-button>
-        <el-button size="small" @click="fill('sub01')">附属已授权 · sub01</el-button>
-        <el-button size="small" @click="fill('sub02')">附属未授权 · sub02</el-button>
-        <el-button size="small" @click="fill('clerk01')">店员 · clerk01</el-button>
-      </div>
-      <div class="login__tip">统一口令 <b>Test@123456</b>（真实后端校验，无 Mock）</div>
     </div>
   </div>
 </template>
@@ -55,17 +46,12 @@ const userStore = useUserStore();
 
 const formRef = ref<FormInstance>();
 const loading = ref(false);
-const form = reactive({ username: 'admin', password: 'Test@123456' });
+const form = reactive({ username: '', password: '' });
 
 const rules: FormRules = {
   username: [{ required: true, message: '请输入账号', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
 };
-
-function fill(username: string) {
-  form.username = username;
-  form.password = 'Test@123456';
-}
 
 async function onSubmit() {
   await formRef.value?.validate(async (valid) => {
@@ -135,17 +121,6 @@ async function onSubmit() {
 }
 .login__submit {
   width: 100%;
-}
-.login__accounts {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.login__tip {
-  margin-top: 12px;
-  text-align: center;
-  font-size: 12px;
-  color: #94a3b8;
 }
 @media (max-width: 900px) {
   .login__brand {

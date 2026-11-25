@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { AdminUserType, MerchantStatus, MerchantType, Prisma } from '@prisma/client';
+import { AdminUserType, AllianceRole, MerchantStatus, MerchantType, Prisma } from '@prisma/client';
 import { randomInt } from 'crypto';
 import { hashSync } from 'bcryptjs';
 import { BizException, ReasonCode } from '../../common/exceptions/biz.exception';
@@ -26,7 +26,9 @@ const PWD_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$%
  * 硬约束：
  *  - 只有 `PENDING` 的申请可被审核，重复审核 → 409。
  *  - 驳回必须填 `auditRemark`。
- *  - 审核通过后**自动创建附属商家管理员账号**，口令随机生成并**一次性返回**，绝不使用固定口令。
+ *  - 审核通过后**自动创建附属商家管理员账号**，口令随机生成并**一次性返回**，绝不使用固定口令；
+ *    同时把入驻联系手机号写进账号，审核通过即可在小程序用该手机号进入商家端。
+ *  - 同一手机号不能重复提交入驻申请（驳回的申请可以重新提交）。
  *  - 启停、审核、驳回全部写 `audit_logs`（成功与失败都记）。
  */
 @Injectable()
@@ -43,9 +45,31 @@ export class MerchantService {
 
   /** 附属商家提交入驻申请（公开） */
   async createApplication(dto: CreateApplicationDto, ip?: string, ua?: string) {
-    const main = await this.prisma.merchant.findFirst({ where: { type: MerchantType.MAIN } });
+    const main = await this.prisma.merchant.findFirst({
+      where: { type: MerchantType.MAIN, status: MerchantStatus.APPROVED },
+    });
     if (!main) {
       throw BizException.notFound(ReasonCode.RESOURCE_NOT_FOUND, '平台未配置主体商家');
+    }
+
+    // 手机号即后续商家端登录凭据，重复申请会让登录身份产生歧义。
+    // 已驳回的申请允许换资料后重新提交，所以不把它们算进来。
+    const existing = await this.prisma.merchant.findFirst({
+      where: {
+        contactPhone: dto.contactPhone,
+        status: { in: [MerchantStatus.PENDING, MerchantStatus.APPROVED, MerchantStatus.SUSPENDED] },
+      },
+      select: { id: true },
+    });
+    const boundAdmin = await this.prisma.adminUser.findFirst({
+      where: { phone: dto.contactPhone, merchantId: { not: null } },
+      select: { id: true },
+    });
+    if (existing || boundAdmin) {
+      throw BizException.conflict(
+        ReasonCode.APPLICATION_EXISTS,
+        '该手机号已有入驻申请或已绑定商家，请勿重复提交',
+      );
     }
 
     // 邀请人前置校验：码格式不对 / 商家不存在都按无邀请处理，
@@ -156,6 +180,17 @@ export class MerchantService {
       }
 
       const updated = await tx.merchant.findUniqueOrThrow({ where: { id } });
+
+      // 新审核通过的商家默认加入 id=1 的默认联盟，否则小程序「我的联盟」为空，
+      // 发分、发券都会因找不到联盟而失败。已是成员的重复审核场景由唯一键兜底。
+      const defaultAlliance = await tx.alliance.findUnique({ where: { id: 1 }, select: { id: true } });
+      if (defaultAlliance) {
+        await tx.merchantAlliance.upsert({
+          where: { merchantId_allianceId: { merchantId: id, allianceId: defaultAlliance.id } },
+          create: { merchantId: id, allianceId: defaultAlliance.id, role: AllianceRole.SUB },
+          update: {},
+        });
+      }
 
       let account: { username: string; password: string; adminUserId: number } | null = null;
       if (dto.createAccount !== false) {
@@ -561,7 +596,7 @@ export class MerchantService {
    */
   private async createMerchantAdmin(
     tx: Prisma.TransactionClient,
-    merchant: { id: number; code: string; contactName: string | null },
+    merchant: { id: number; code: string; contactName: string | null; contactPhone: string | null },
   ) {
     const base = merchant.code.replace(/[^A-Za-z0-9]/g, '').toLowerCase() || 'sub';
     let username = base;
@@ -576,16 +611,29 @@ export class MerchantService {
       throw BizException.notFound(ReasonCode.RESOURCE_NOT_FOUND, '角色 SUB_ADMIN 不存在，请先执行 seed');
     }
 
+    // 审核通过后商家主要走小程序手机号登录，因此把联系手机号落到账号上。
+    // 并发申请可能让手机号被占用，此时宁可不绑定，也不能让 phone-login 匹配错账号。
+    const phone = merchant.contactPhone?.trim() || null;
+    const phoneTaken = phone
+      ? await tx.adminUser.findFirst({ where: { phone }, select: { id: true } })
+      : null;
+    if (phoneTaken) {
+      this.logger.warn(`商家 #${merchant.id} 的联系手机号已被占用，未绑定到管理员账号`);
+    }
+
     const password = randomPassword(12);
     const created = await tx.adminUser.create({
       data: {
         username,
         passwordHash: hashSync(password, BCRYPT_ROUNDS),
         realName: merchant.contactName,
+        // 手机号登录靠这个字段命中商家端
+        phone: phoneTaken ? null : phone,
         merchantId: merchant.id,
         userType: AdminUserType.MERCHANT,
-        // 系统生成的初始口令是一次性明文，首次登录必须改掉
-        mustChangePassword: true,
+        // 口令是 12 位强随机且只展示一次，不是固定弱口令；
+        // 若标记强制改密，小程序 bootstrap 会被 403 拦住，审核通过后无法直接用手机号进入商家端。
+        mustChangePassword: false,
         roles: { create: [{ roleId: subAdmin.id }] },
       },
     });

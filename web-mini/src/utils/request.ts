@@ -1,11 +1,8 @@
-import { IS_DEV } from '@/utils/env';
-
 /**
  * 接口地址解析：
- * - 开发者工具默认走 127.0.0.1:3000（DEV_API_PORT）；真机预览/调试走局域网 IP（DEV_LAN_HOST），也可用 storage 覆盖 key=`mini_api_host`；
- * - 发布构建优先用构建时注入的生产域名 `VITE_API_ORIGIN`（见 .env.example），不填才回退局域网 IP（供体验版联调）。
+ * - 发布构建优先用构建时注入的生产域名 `VITE_API_ORIGIN`（见 .env.example）；
+ * - 未注入生产域名时回退本机回环地址，联调真实后端请在 .env 配置 VITE_API_ORIGIN。
  *
- * 查看本机 IPv4：`ipconfig` 取 IPv4 地址，改 DEV_LAN_HOST。
  * 生产环境必须在微信后台配置 request 合法域名（https）。
  */
 
@@ -26,13 +23,11 @@ function withDevPort(host: string) {
 }
 
 /**
- * 局域网调试 IP（已含端口），真机预览时使用；storage 优先，key=`mini_api_host`。
- * 只在开发构建里存在：发布包中该常量会被折叠成空串，避免把开发者内网地址带进产物。
- *
- * 注意：这是 DHCP 地址，换网络后会变。真机连不上时先用 `ipconfig` 看当前 IPv4 改这里，
- * 或直接在登录页调试面板的输入框里填 `当前IP:3000` 后点「应用」（优先级更高，不用改代码）。
+ * 真机预览时使用的调试地址（已含端口）。只在开发构建里存在，
+ * 发布包中该常量会被折叠成空串，避免把本机地址带进产物。
+ * 默认使用回环地址，不含任何开发者内网信息；联调真实后端请配 .env 的 VITE_API_ORIGIN。
  */
-export const DEV_LAN_HOST = import.meta.env.DEV ? withDevPort('10.3.20.252') : '';
+export const DEV_LAN_HOST = import.meta.env.DEV ? withDevPort('127.0.0.1') : '';
 
 /** 发布构建的生产源（如 https://api.example.com）；构建时由 VITE_API_ORIGIN 注入，仅 release 生效 */
 const RELEASE_API_ORIGIN = String(import.meta.env.VITE_API_ORIGIN || '').replace(/\/+$/, '');
@@ -46,15 +41,6 @@ function isWechatDevtools() {
 }
 
 function resolveHost() {
-  // storage 覆盖只对开发构建生效，避免体验版/正式版被遗留的本机地址带偏
-  if (import.meta.env.DEV) {
-    try {
-      const override = String(uni.getStorageSync('mini_api_host') || '').trim();
-      if (override) return withDevPort(override.replace(/^https?:\/\//, '').replace(/\/$/, ''));
-    } catch {
-      /* storage 不可用时忽略 */
-    }
-  }
   if (!import.meta.env.DEV && RELEASE_API_ORIGIN) {
     return RELEASE_API_ORIGIN.replace(/^https?:\/\//, '');
   }
@@ -78,53 +64,6 @@ export const API_BASE_URL = resolveApiBase();
 
 export function apiBaseUrl() {
   return resolveApiBase();
-}
-
-export function apiHost() {
-  return resolveHost();
-}
-
-/** 真机调试临时把接口指到某个 IP；传空串恢复默认。仅开发构建可用（发布构建不再暴露改写能力）。 */
-export function setApiHost(host: string) {
-  if (!IS_DEV) return;
-  const cleaned = host.replace(/^https?:\/\//, '').replace(/\/.*$/, '').trim();
-  if (!cleaned) {
-    try {
-      uni.removeStorageSync('mini_api_host');
-    } catch {
-      /* ignore */
-    }
-    return;
-  }
-  uni.setStorageSync('mini_api_host', cleaned);
-}
-
-/** 探活 /health */
-export function probeApi(): Promise<{ ok: boolean; ms: number; detail: string }> {
-  const started = Date.now();
-  const url = `${apiBaseUrl().replace(/\/api\/v1\/?$/, '')}/api/v1/health`;
-  return new Promise((resolve) => {
-    uni.request({
-      url,
-      method: 'GET',
-      timeout: 8000,
-      success(res) {
-        const ms = Date.now() - started;
-        if (res.statusCode >= 200 && res.statusCode < 300) {
-          resolve({ ok: true, ms, detail: `通 ${ms}ms` });
-          return;
-        }
-        resolve({ ok: false, ms, detail: `HTTP ${res.statusCode}` });
-      },
-      fail(err) {
-        resolve({
-          ok: false,
-          ms: Date.now() - started,
-          detail: err.errMsg || '请求失败',
-        });
-      },
-    });
-  });
 }
 
 export const TOKEN_KEY = 'mini_token';

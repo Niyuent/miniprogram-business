@@ -1,137 +1,99 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { ref } from 'vue';
 import NetworkBanner from '@/components/NetworkBanner.vue';
-import { MERCHANT_TEST_ACCOUNTS, phoneLoginAndRoute } from '@/services/auth';
-import { friendlyMessage, isDomainListError } from '@/utils/errors';
-import { apiBaseUrl, apiHost, DEV_LAN_HOST, HttpError, probeApi, setApiHost } from '@/utils/request';
-import { IS_DEV } from '@/utils/env';
+import { phoneLoginAndRoute, registerAndRoute } from '@/services/auth';
+import { submitMerchantApplication, type MerchantApplicationInput } from '@/services/application';
+import { friendlyMessage } from '@/utils/errors';
 
-const status = ref('输入手机号即可进入');
-const detail = ref('');
-const phone = ref('');
-/** 正在登录的手机号；空串表示空闲 */
-const pending = ref('');
+type Mode = 'login' | 'register';
+type Identity = 'member' | 'merchant';
+
 const PHONE_RE = /^1[3-9]\d{9}$/;
-const hostDraft = ref(apiHost());
-const probeText = ref('正在检测接口…');
-const probeOk = ref<boolean | null>(null);
-const domainBlocked = ref(false);
-const showNet = ref(false);
+const status = ref('欢迎使用小Z 随身版');
+const detail = ref('');
+const busy = ref(false);
+const submitted = ref(false);
 
-const DOMAIN_TIP =
-  '微信拦截了本地接口（url not in domain list）。\n' +
-  '开发者工具 → 详情 → 本地设置 → 勾选「不校验合法域名…」→ 编译。';
+const mode = ref<Mode>('login');
+const identity = ref<Identity>('member');
 
-const netSummary = computed(() => {
-  if (probeOk.value === true) return `接口正常 · ${apiHost()}`;
-  if (domainBlocked.value) return '被域名校验拦截，先勾选不校验合法域名';
-  if (probeOk.value === false) return `接口不通 · ${apiHost()}`;
-  return '正在检测接口…';
-});
+const phone = ref('');
+const nickname = ref('');
+const merchantName = ref('');
+const contactName = ref('');
+const licenseNo = ref('');
+const city = ref('');
+const address = ref('');
 
-function explain(error: unknown, fallback: string) {
-  if (isDomainListError(error)) {
-    domainBlocked.value = true;
-    showNet.value = true;
-    return `${friendlyMessage(error, fallback)}\n当前 ${apiBaseUrl()}\n\n${DOMAIN_TIP}`;
-  }
-  const base = friendlyMessage(error, fallback);
-  if (error instanceof HttpError && error.status === 0) {
-    showNet.value = true;
-    return (
-      `${base}\n当前 ${apiBaseUrl()}\n` +
-      '① 详情 → 本地设置 勾选「不校验合法域名」；② 本机后端 3000 端口需在运行；③ 真机预览用局域网 IP。'
-    );
-  }
-  return base;
+function switchMode(next: Mode) {
+  mode.value = next;
+  status.value = next === 'login' ? '欢迎回来' : '新用户注册';
+  detail.value = '';
 }
 
-type ProbeResult = { ok: boolean; ms: number; detail: string };
-
-/**
- * 给探活加硬超时兜底。
- * probeApi 自身已有 8s timeout，但真机弱网/丢包场景下 fail 回调可能不触发，
- * 界面就会永远停在「正在检测接口…」。这里保证无论底层如何，到点必有结论。
- */
-function withHardTimeout(task: Promise<ProbeResult>, ms: number): Promise<ProbeResult> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (result: ProbeResult) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(result);
-    };
-    const timer = setTimeout(() => finish({ ok: false, ms, detail: `超时 ${ms}ms 无响应` }), ms);
-    void task.then(finish).catch(() => finish({ ok: false, ms, detail: '请求异常' }));
-  });
+function switchIdentity(next: Identity) {
+  identity.value = next;
+  detail.value = '';
 }
 
-async function runProbe() {
-  probeText.value = '正在检测接口…';
-  probeOk.value = null;
-  const result = await withHardTimeout(probeApi(), 10000);
-  probeOk.value = result.ok;
-  domainBlocked.value = !result.ok && /url not in domain list|合法域名/i.test(result.detail);
-  if (result.ok) {
-    probeText.value = `通 ${result.detail.replace(/^通\s*/, '')}`;
-    return;
-  }
-  showNet.value = true;
-  if (domainBlocked.value) {
-    probeText.value = '域名校验拦截 → 勾选「不校验合法域名」后重新编译';
-    return;
-  }
-  if (/超时|timeout|请求失败|网络请求失败/i.test(result.detail)) {
-    probeText.value = `连不上 ${apiHost()}（手机到电脑不通）→ 手机与电脑需同一 WiFi，或改用手机热点`;
-    return;
-  }
-  probeText.value = `${result.detail}；当前 ${apiHost()}，可试局域网 ${DEV_LAN_HOST}`;
+function fail(error: unknown, fallback: string) {
+  status.value = '没有成功';
+  detail.value = friendlyMessage(error, fallback);
 }
 
-function applyHost(host: string) {
-  const value = String(host || '').trim();
-  if (!value) return;
-  setApiHost(value);
-  hostDraft.value = apiHost();
-  void runProbe();
-}
-
-function clearHostOverride() {
-  setApiHost('');
-  hostDraft.value = apiHost();
-  void runProbe();
-}
-
-/**
- * 手机号登录：会员与商家共用入口。
- * 后端按手机号先匹配后台账号（命中进商家端），否则按会员处理，
- * 角色最终由 /mini/bootstrap 决定，这里不做任何角色判断。
- */
-async function enterByPhone(target?: string) {
-  if (pending.value) return;
-  const value = String(target ?? phone.value).trim();
-  if (!PHONE_RE.test(value)) {
-    status.value = '手机号格式不正确';
-    detail.value = '请输入 11 位手机号，例如 13900000001';
-    return;
-  }
+async function doLogin(value: string) {
   status.value = '正在登录…';
   detail.value = '';
-  pending.value = value;
-  try {
-    await phoneLoginAndRoute(value);
-  } catch (error) {
-    status.value = '登录失败';
-    detail.value = explain(error, '手机号登录没有成功');
-  } finally {
-    pending.value = '';
-  }
+  await phoneLoginAndRoute(value);
 }
 
-onMounted(() => {
-  if (IS_DEV) void runProbe();
-});
+async function doRegister(value: string) {
+  status.value = '正在创建账号…';
+  detail.value = '';
+  await registerAndRoute(value, nickname.value);
+}
+
+async function doApplication(value: string) {
+  if (!merchantName.value.trim() || !contactName.value.trim() || !licenseNo.value.trim() || !city.value.trim()) {
+    status.value = '资料还没填完';
+    detail.value = '商家名称、联系人、营业执照号和所在城市都是必填项';
+    return;
+  }
+  status.value = '正在提交入驻申请…';
+  detail.value = '';
+  const payload: MerchantApplicationInput = {
+    name: merchantName.value.trim(),
+    contactName: contactName.value.trim(),
+    contactPhone: value,
+    licenseNo: licenseNo.value.trim(),
+    city: city.value.trim(),
+  };
+  if (address.value.trim()) payload.address = address.value.trim();
+  await submitMerchantApplication(payload);
+  submitted.value = true;
+  status.value = '申请已提交';
+  detail.value = '';
+}
+
+async function submit() {
+  if (busy.value) return;
+  const value = phone.value.trim();
+  if (!PHONE_RE.test(value)) {
+    status.value = '手机号格式不正确';
+    detail.value = '请输入 11 位手机号，例如 13800138000';
+    return;
+  }
+  busy.value = true;
+  try {
+    if (mode.value === 'login') await doLogin(value);
+    else if (identity.value === 'member') await doRegister(value);
+    else await doApplication(value);
+  } catch (error) {
+    fail(error, mode.value === 'register' && identity.value === 'merchant' ? '入驻申请没有提交成功' : '操作没有成功');
+  } finally {
+    busy.value = false;
+  }
+}
 </script>
 
 <template>
@@ -141,74 +103,70 @@ onMounted(() => {
     <view class="login__mark">小Z 随身版</view>
     <view class="login__sub">经营助手 · 会员码 · 核销发积分</view>
 
-    <view v-if="IS_DEV" class="login__net" :class="probeOk === false ? 'is-bad' : probeOk ? 'is-ok' : ''" @tap="showNet = !showNet">
-      <text>{{ netSummary }}</text>
-      <text class="login__net-link">{{ showNet ? '收起' : '网络设置' }}</text>
+    <view v-if="submitted" class="login__done">
+      <view class="login__done-title">已收到你的入驻申请</view>
+      <view class="login__done-text">平台审核通过后，用 {{ phone }} 即可直接登录商家端。</view>
+      <view class="login__done-text">审核结果会写入站内信，请留意小程序消息。</view>
+      <button class="login__member" hover-class="press" @tap="submitted = false; switchMode('login')">返回登录</button>
     </view>
 
-    <view v-if="IS_DEV && showNet" class="login__host">
-      <view class="login__probe">{{ probeText }}</view>
-      <view class="login__probe login__probe--dim">请求 {{ apiBaseUrl() }}</view>
-      <view v-if="domainBlocked" class="login__domain">{{ DOMAIN_TIP }}</view>
-      <view class="login__host-row">
-        <button class="login__chip" size="mini" hover-class="press" @tap.stop="applyHost('127.0.0.1')">
-          127.0.0.1
-        </button>
-        <button class="login__chip" size="mini" hover-class="press" @tap.stop="applyHost(DEV_LAN_HOST)">
-          局域网 {{ DEV_LAN_HOST }}
-        </button>
-        <button class="login__chip login__chip--ghost" size="mini" hover-class="press" @tap.stop="clearHostOverride">
-          恢复默认
-        </button>
+    <block v-else>
+      <view class="login__tabs">
+        <view class="login__tab" :class="mode === 'login' ? 'is-on' : ''" @tap="switchMode('login')">登录</view>
+        <view class="login__tab" :class="mode === 'register' ? 'is-on' : ''" @tap="switchMode('register')">注册</view>
       </view>
-      <view class="login__host-row">
-        <input v-model="hostDraft" class="login__input" placeholder="自定义 IP" @tap.stop />
-        <button class="login__chip" size="mini" hover-class="press" @tap.stop="applyHost(hostDraft)">应用</button>
-        <button class="login__chip login__chip--ghost" size="mini" hover-class="press" @tap.stop="runProbe">重测</button>
+
+      <view v-if="mode === 'register'" class="login__identity">
+        <view class="login__id" :class="identity === 'member' ? 'is-on' : ''" @tap="switchIdentity('member')">
+          会员注册
+        </view>
+        <view class="login__id" :class="identity === 'merchant' ? 'is-on' : ''" @tap="switchIdentity('merchant')">
+          商家入驻
+        </view>
       </view>
-    </view>
 
-    <view class="login__status">{{ status }}</view>
-    <view v-if="detail" class="login__detail">{{ detail }}</view>
+      <view class="login__status">{{ status }}</view>
+      <view v-if="detail" class="login__detail">{{ detail }}</view>
 
-    <view class="login__phone">
-      <text class="login__phone-cc">+86</text>
+      <view class="login__phone">
+        <text class="login__phone-cc">+86</text>
+        <input
+          v-model="phone"
+          class="login__phone-inp"
+          type="number"
+          maxlength="11"
+          placeholder="请输入手机号"
+          placeholder-class="login__ph"
+          :disabled="busy"
+          @confirm="submit"
+        />
+      </view>
+
       <input
-        v-model="phone"
-        class="login__phone-inp"
-        type="number"
-        maxlength="11"
-        placeholder="请输入手机号"
+        v-if="mode === 'register' && identity === 'member'"
+        v-model="nickname"
+        class="login__field"
+        maxlength="50"
+        placeholder="昵称（选填，默认取手机号后四位）"
         placeholder-class="login__ph"
-        :disabled="!!pending"
-        @confirm="enterByPhone()"
+        :disabled="busy"
       />
-    </view>
 
-    <button
-      class="login__member"
-      hover-class="press"
-      :loading="!!pending && pending === phone.trim()"
-      :disabled="!!pending"
-      @tap="enterByPhone()"
-    >
-      {{ pending && pending === phone.trim() ? '正在登录…' : '登录' }}
-    </button>
-    <view class="login__tip">会员与商家共用手机号登录 · 短信验证码稍后开放</view>
+      <block v-if="mode === 'register' && identity === 'merchant'">
+        <input v-model="merchantName" class="login__field" maxlength="100" placeholder="商家名称" placeholder-class="login__ph" :disabled="busy" />
+        <input v-model="contactName" class="login__field" maxlength="50" placeholder="联系人姓名" placeholder-class="login__ph" :disabled="busy" />
+        <input v-model="licenseNo" class="login__field" maxlength="64" placeholder="营业执照号" placeholder-class="login__ph" :disabled="busy" />
+        <input v-model="city" class="login__field" maxlength="32" placeholder="所在城市" placeholder-class="login__ph" :disabled="busy" />
+        <input v-model="address" class="login__field" maxlength="255" placeholder="详细地址（选填）" placeholder-class="login__ph" :disabled="busy" />
+        <view class="login__hint">手机号即商家端登录账号；审核通过后即可登录，同一手机号每小时最多提交 3 次申请。</view>
+      </block>
 
-    <block v-if="IS_DEV">
-      <view class="login__label">商家测试账号（点一项直接进入商家端）</view>
-      <button
-        v-for="item in MERCHANT_TEST_ACCOUNTS"
-        :key="item.phone"
-        class="login__merchant"
-        hover-class="press"
-        :loading="pending === item.phone"
-        :disabled="!!pending"
-        @tap="enterByPhone(item.phone)"
-      >
-        {{ pending === item.phone ? '正在登录…' : `${item.label} · ${item.hint} · ${item.phone}` }}
+      <button class="login__member" hover-class="press" :loading="busy" :disabled="busy" @tap="submit">
+        {{ busy ? '请稍候…' : mode === 'login' ? '登录' : identity === 'member' ? '注册并进入' : '提交入驻申请' }}
       </button>
+      <view class="login__tip">
+        {{ mode === 'login' ? '还没有账号？点上方「注册」即可开通会员或申请商家入驻' : '已有账号？点上方「登录」返回' }}
+      </view>
     </block>
   </view>
 </template>
@@ -278,68 +236,56 @@ onMounted(() => {
   letter-spacing: 1rpx;
 }
 
-/* ---- 开发调试块：仅 IS_DEV 渲染 ---- */
-.login__net {
+.login__tabs {
   position: relative;
   z-index: 2;
-  margin-top: 40rpx;
-  padding: 18rpx 22rpx;
-  border-radius: 20rpx;
+  margin-top: 48rpx;
+  padding: 6rpx;
+  border-radius: 999rpx;
   background: rgba(255, 255, 255, 0.08);
-  border: 1rpx solid rgba(255, 255, 255, 0.16);
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16rpx;
-  font-size: 22rpx;
-  color: rgba(255, 255, 255, 0.7);
 }
-.login__net.is-ok { border-color: rgba(0, 214, 178, 0.5); color: #7ff0dd; }
-.login__net.is-bad { border-color: rgba(245, 72, 77, 0.5); color: #ff9a9c; }
-.login__net-link { color: #7ff0dd; font-weight: 700; flex-shrink: 0; }
-.login__host {
+.login__tab {
+  flex: 1;
+  height: 72rpx;
+  line-height: 72rpx;
+  text-align: center;
+  border-radius: 999rpx;
+  font-size: 28rpx;
+  color: rgba(255, 255, 255, 0.6);
+}
+.login__tab.is-on {
+  background: linear-gradient(135deg, #00d6b2, #19a7f8);
+  color: #fff;
+  font-weight: 700;
+}
+.login__identity {
   position: relative;
   z-index: 2;
-  margin-top: 14rpx;
-  padding: 20rpx;
-  border-radius: 20rpx;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1rpx solid rgba(255, 255, 255, 0.12);
+  margin-top: 22rpx;
+  display: flex;
+  gap: 16rpx;
 }
-.login__probe { font-size: 20rpx; color: rgba(255, 255, 255, 0.55); line-height: 1.6; }
-.login__probe--dim { font-size: 18rpx; color: rgba(255, 255, 255, 0.34); word-break: break-all; }
-.login__domain { margin-top: 8rpx; font-size: 20rpx; color: #ff9a9c; line-height: 1.6; }
-.login__host-row { display: flex; align-items: center; gap: 10rpx; margin-top: 14rpx; }
-.login__chip {
-  flex-shrink: 0;
-  margin: 0;
-  padding: 0 18rpx;
-  height: 56rpx;
-  line-height: 56rpx;
-  border-radius: 999rpx;
-  background: rgba(0, 214, 178, 0.16);
-  color: #7ff0dd;
-  font-size: 20rpx;
-  border: 1rpx solid rgba(0, 214, 178, 0.3);
-}
-.login__chip::after { border: none; }
-.login__chip--ghost { background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.7); border-color: rgba(255, 255, 255, 0.16); }
-.login__input {
+.login__id {
   flex: 1;
-  min-width: 0;
-  height: 56rpx;
-  padding: 0 16rpx;
-  border-radius: 999rpx;
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
-  font-size: 22rpx;
+  height: 72rpx;
+  line-height: 72rpx;
+  text-align: center;
+  border-radius: 20rpx;
+  border: 1rpx solid rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 25rpx;
+}
+.login__id.is-on {
+  border-color: rgba(0, 214, 178, 0.6);
+  background: rgba(0, 214, 178, 0.12);
+  color: #7ff0dd;
 }
 
-/* ---- 状态文案 ---- */
 .login__status {
   position: relative;
   z-index: 2;
-  margin-top: 46rpx;
+  margin-top: 32rpx;
   font-size: 24rpx;
   color: rgba(255, 255, 255, 0.4);
 }
@@ -352,11 +298,10 @@ onMounted(() => {
   line-height: 1.6;
 }
 
-/* ---- 手机号输入 ---- */
 .login__phone {
   position: relative;
   z-index: 2;
-  margin-top: 40rpx;
+  margin-top: 28rpx;
   display: flex;
   align-items: center;
   height: 100rpx;
@@ -390,17 +335,28 @@ onMounted(() => {
   letter-spacing: 1rpx;
   font-variant-numeric: tabular-nums;
 }
-.login__ph { color: rgba(255, 255, 255, 0.32); font-size: 28rpx; }
-.login__tip {
+.login__ph { color: rgba(255, 255, 255, 0.32); font-size: 26rpx; }
+.login__field {
   position: relative;
   z-index: 2;
-  margin-top: 18rpx;
-  text-align: center;
+  margin-top: 16rpx;
+  height: 88rpx;
+  padding: 0 28rpx;
+  border-radius: 20rpx;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1rpx solid rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 27rpx;
+}
+.login__hint {
+  position: relative;
+  z-index: 2;
+  margin-top: 14rpx;
   font-size: 20rpx;
-  color: rgba(255, 255, 255, 0.34);
+  color: rgba(255, 255, 255, 0.4);
+  line-height: 1.6;
 }
 
-/* ---- 主按钮 ---- */
 .login__member {
   position: relative;
   z-index: 2;
@@ -416,28 +372,25 @@ onMounted(() => {
 }
 .login__member::after { border: none; }
 .login__member[disabled] { opacity: 0.6; box-shadow: none; }
+.login__tip {
+  position: relative;
+  z-index: 2;
+  margin-top: 18rpx;
+  text-align: center;
+  font-size: 20rpx;
+  color: rgba(255, 255, 255, 0.34);
+  line-height: 1.7;
+}
 
-/* ---- 开发账号 ---- */
-.login__label {
+.login__done {
   position: relative;
   z-index: 2;
-  margin-top: 44rpx;
-  font-size: 22rpx;
-  color: rgba(255, 255, 255, 0.4);
-}
-.login__merchant {
-  position: relative;
-  z-index: 2;
-  margin-top: 14rpx;
-  height: 84rpx;
-  line-height: 84rpx;
-  border-radius: 20rpx;
+  margin-top: 60rpx;
+  padding: 40rpx 32rpx;
+  border-radius: 28rpx;
   background: rgba(255, 255, 255, 0.08);
-  border: 1rpx solid rgba(255, 255, 255, 0.14);
-  color: rgba(255, 255, 255, 0.8);
-  font-size: 24rpx;
-  text-align: left;
-  padding: 0 24rpx;
+  border: 1rpx solid rgba(0, 214, 178, 0.3);
 }
-.login__merchant::after { border: none; }
+.login__done-title { color: #7ff0dd; font-size: 34rpx; font-weight: 700; }
+.login__done-text { margin-top: 20rpx; color: rgba(255, 255, 255, 0.65); font-size: 24rpx; line-height: 1.7; }
 </style>
