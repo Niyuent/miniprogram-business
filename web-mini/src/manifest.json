@@ -1,0 +1,34 @@
+{
+  "name": "省几个子儿",
+  "appid": "wx7052fab674b8b50f",
+  "description": "省几个子儿 · 会员码与商家核销小程序",
+  "versionName": "0.1.0",
+  "versionCode": "100",
+  "transformPx": false,
+  "mp-weixin": {
+    "appid": "wx7052fab674b8b50f",
+    "permission": {
+      "scope.userLocation": {
+        "desc": "用于按距离展示你附近的商家"
+      }
+    },
+    "requiredPrivateInfos": ["getLocation"],
+    "setting": {
+      "urlCheck": false,
+      "es6": true,
+      "minified": true,
+      "lazyCodeLoading": "requiredComponents"
+    },
+    "usingComponents": true,
+    "optimization": {
+      "subPackages": true
+    }
+  },
+  "h5": {
+    "title": "省几个子儿",
+    "router": {
+      "mode": "hash"
+    }
+  },
+  "vueVersion": "3"
+}
