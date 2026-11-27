@@ -1,6 +1,0 @@
-node_modules
-dist
-unpackage
-*.local
-.DS_Store
-*.log
