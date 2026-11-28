@@ -38,7 +38,9 @@ function fail(error: unknown, fallback: string) {
 async function onGetPhoneNumber(e: { detail?: { code?: string; errMsg?: string; errno?: number } }) {
   if (busy.value) return;
   const detailMsg = String(e?.detail?.errMsg || '');
+  const errno = e?.detail?.errno;
   const phoneCode = String(e?.detail?.code || '').trim();
+  const rawHint = [detailMsg, errno != null ? `errno=${errno}` : ''].filter(Boolean).join(' · ');
 
   if (!phoneCode) {
     if (/deny|cancel|拒绝|取消/i.test(detailMsg)) {
@@ -48,11 +50,16 @@ async function onGetPhoneNumber(e: { detail?: { code?: string; errMsg?: string; 
     }
     // #ifdef MP-WEIXIN
     status.value = '没有拿到手机号授权';
-    if (/no permission/i.test(detailMsg)) {
+    if (errno === 112 || /privacy agreement|not declared/i.test(detailMsg)) {
       detail.value =
-        '当前小程序没有手机号权限：须为企业/组织主体且完成微信认证，并在公众平台隐私指引中声明收集手机号';
+        `隐私指引未声明「手机号」或未审核通过。公众平台 → 设置 → 服务内容声明 → 用户隐私保护指引，勾选收集手机号并写用途，等审核通过后再试。\n${rawHint}`;
+    } else if (errno === 1400001 || /quota|上限/i.test(detailMsg)) {
+      detail.value = `手机号验证次数已用完，请到公众平台「付费管理」购买资源包。\n${rawHint}`;
+    } else if (/no permission/i.test(detailMsg)) {
+      detail.value =
+        `微信返回无权限。请确认：①开发者工具详情里 AppID 是 wxa74b6a8801b108b6；②该号已企业认证；③隐私指引已声明手机号且审核通过；④用真机预览（模拟器常失败）。\n${rawHint}`;
     } else {
-      detail.value = detailMsg || '请确认小程序已认证，并在真机上重试';
+      detail.value = rawHint || '请确认小程序已认证，并在真机上重试';
     }
     return;
     // #endif
@@ -144,10 +151,11 @@ async function doApplication() {
         <button
           class="login__btn login__btn--wx"
           hover-class="press"
-          open-type="getPhoneNumber"
+          open-type="getPhoneNumber|agreePrivacyAuthorization"
           :loading="busy"
           :disabled="busy"
           @getphonenumber="onGetPhoneNumber"
+          @agreeprivacyauthorization="() => {}"
         >
           {{ busy ? '登录中…' : '微信手机号一键登录' }}
         </button>
